@@ -2621,7 +2621,7 @@ async function exportExecutiveReport() {
         const section6HTML = `
         <div style="max-width: 750px; margin: 0 auto;">
             <div style="margin-top: 10px; padding: 15px; text-align: center; font-size: 9px; color: #999; border-top: 1px solid #e0e0e0;">
-                <p>Informe generado por <strong>Intriga Risk Map</strong> - Vulnerability Manager</p>
+                <p>Power By por <strong>IntrigaLabs</strong> - Vulnerability Manager</p>
                 <p>📄 Documento confidencial - Contiene información sensible de seguridad</p>
             </div>
         </div>
@@ -2949,14 +2949,22 @@ async function exportToPDF() {
             
             addNewPageIfNeeded(80);
             
+            // --- TÍTULO COMPLETO (sin truncar, con salto de línea si es largo) ---
+            const titulo = `VULNERABILIDAD #${idx + 1}: ${vuln.name || 'Sin nombre'}`;
+            doc.setFontSize(10);
+            doc.setFont(undefined, 'bold');
+            const titleLines = doc.splitTextToSize(titulo, maxWidth - 8);
+            const titleLineHeight = 5;
+            const headerHeight = Math.max(10, (titleLines.length * titleLineHeight) + 5);
+            
+            // La barra azul crece según las líneas del título
             doc.setFillColor(41, 128, 185);
-            doc.rect(margin, yPosition, maxWidth, 10, 'F');
+            doc.rect(margin, yPosition, maxWidth, headerHeight, 'F');
             doc.setTextColor(255, 255, 255);
             doc.setFontSize(10);
             doc.setFont(undefined, 'bold');
-            const shortName = (vuln.name || 'Sin nombre').substring(0, 60);
-            doc.text(`VULNERABILIDAD #${idx + 1}: ${shortName}`, margin + 4, yPosition + 7);
-            yPosition += 14;
+            doc.text(titleLines, margin + 4, yPosition + 7);
+            yPosition += headerHeight + 4;
             
             doc.setTextColor(0, 0, 0);
             
@@ -2972,6 +2980,47 @@ async function exportToPDF() {
             drawMediumMultiRow('Recomendación', vuln.recommendation, 8);
             drawMediumMultiRow('Debilidad de Seguridad', vuln.securityWeakness, 6);
             drawMediumMultiRow('Estrategia de Detección MITRE', vuln.mitreDetection, 6);
+            
+            // --- IMÁGENES DE EVIDENCIA ---
+            const images = await getEvidenceImagesForPDF(vuln.vulnId);
+            if (images.length > 0) {
+                yPosition += 8; // Espacio de separación antes de las evidencias
+                drawSectionTitle('Evidencias', '#2980b9');
+                yPosition += 2; // Pequeño margen extra tras el título
+                
+                for (const img of images) {
+                    // Detectar orientación
+                    const probe = new Image();
+                    await new Promise((res) => {
+                        probe.onload = res;
+                        probe.onerror = res;
+                        probe.src = img.dataUrl;
+                    });
+                    const ratio = (probe.width && probe.height) ? (probe.width / probe.height) : 1;
+                    
+                    const maxW = maxWidth;
+                    const maxH = 120; // mm
+                    let w = maxW;
+                    let h = w / ratio;
+                    if (h > maxH) {
+                        h = maxH;
+                        w = h * ratio;
+                    }
+                    
+                    // Si no cabe en lo que queda de página, saltar a una nueva
+                    if (yPosition + h + 12 > pageHeight - margin) {
+                        addPageNumber();
+                        doc.addPage();
+                        currentPage++;
+                        yPosition = margin;
+                    }
+                    
+                    // Imagen (se eliminó el texto con el nombre original)
+                    const format = img.dataUrl.includes('image/png') ? 'PNG' : 'JPEG';
+                    doc.addImage(img.dataUrl, format, margin, yPosition, w, h);
+                    yPosition += h + 8;
+                }
+            }
             
             yPosition += 3;
             doc.setFontSize(8);
@@ -3001,7 +3050,7 @@ async function exportToPDF() {
         doc.text('Fin del informe técnico', pageWidth / 2, yPosition, { align: 'center' });
         yPosition += 5;
         doc.setFontSize(8);
-        doc.text('Documento generado automáticamente por Intriga Risk Map - Vulnerability Manager', pageWidth / 2, yPosition, { align: 'center' });
+        doc.text('Power by IntrigaLabs', pageWidth / 2, yPosition, { align: 'center' });
         
         addPageNumber();
         
@@ -3018,6 +3067,8 @@ async function exportToPDF() {
         showNotification('❌ Error al exportar el PDF Técnico', 'error');
     }
 }
+
+
 
 
 // ========== EXPORTACIÓN E IMPORTACIÓN JSON ==========
@@ -4122,4 +4173,21 @@ function copyBtnHTML(text, variant = 'default') {
 
     const cls = variant === 'inline' ? 'copy-btn copy-btn-inline' : 'copy-btn';
     return `<button type="button" class="${cls}" data-copy="${safe}" title="Copiar">📋</button>`;
+}
+
+// Obtiene las imágenes de una vulnerabilidad como dataURLs listas para jsPDF
+async function getEvidenceImagesForPDF(vulnId) {
+    if (!vulnId || typeof getEvidencesByVuln !== 'function') return [];
+    const evs = await getEvidencesByVuln(vulnId);
+    const images = [];
+    for (const ev of evs) {
+        if (!ev.type || !ev.type.startsWith('image/')) continue; // solo imágenes
+        try {
+            const dataUrl = await blobToDataURL(ev.blob);
+            images.push({ name: ev.name, dataUrl });
+        } catch (e) {
+            console.warn('No se pudo leer evidencia', ev.name, e);
+        }
+    }
+    return images;
 }
